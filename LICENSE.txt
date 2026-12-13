@@ -1,0 +1,25 @@
+HEX Ecommerce Solutions — Licença de uso comercial
+
+Copyright (c) 2026 HEX Ecommerce Solutions. Todos os direitos reservados.
+
+Este módulo é distribuído sob licença comercial, concedida ao comprador
+mediante aquisição. A licença não é exclusiva, não é transferível entre
+empresas e vale para a loja identificada na compra.
+
+Permitido:
+- instalar e usar o módulo na loja licenciada;
+- alterar o código para uso próprio na loja licenciada.
+
+Não permitido:
+- redistribuir, revender, sublicenciar ou publicar o código, no todo ou em parte;
+- usar o módulo em loja não licenciada;
+- remover ou alterar os avisos de copyright.
+
+Suporte e atualizações: 12 meses a contar da compra, salvo condição diversa em
+contrato.
+
+O módulo é fornecido no estado em que se encontra, sem garantia de adequação a
+propósito específico além do declarado na documentação. A responsabilidade da
+HEX fica limitada ao valor pago pela licença.
+
+Contato: contato@hexcommerce.com.br
