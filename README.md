@@ -1,57 +1,52 @@
-# HEX_InterPix — PIX do Banco Inter para Magento 2
+# Magento 2 — Pix pelo Banco Inter com baixa automática do pedido
 
-| | |
-| --- | --- |
-| Módulo | `HEX_InterPix` |
-| Versão | 1.2.3 |
-| Compatibilidade | Magento Open Source / Adobe Commerce 2.4.x |
-| PHP | 7.4 ou superior |
-| Licença | Comercial, proprietária |
+> Este repositório é documentação do módulo comercial `HEX_InterPix`, versão 1.2.4, revisada em 13/12/2026. O código do módulo não é publicado aqui.
 
-Método de pagamento PIX para o checkout do Magento 2 usando o SDK oficial do Banco Inter. O QR Code e o código copia-e-cola são gerados na criação do pedido, a consulta de status roda por fila e o estorno é feito pela nota de crédito.
+**Versão 1.2.4** · **Magento 2.4.x** · **PHP 7.4+** · **Licença proprietária**
+
+## O problema
+
+O cliente escolhe Pix, recebe o código, paga — e o pedido continua parado em "aguardando pagamento". Alguém precisa abrir o extrato do banco, achar o recebimento, comparar com o pedido, emitir a nota e dar baixa à mão. Quando o volume cresce, o pedido pago fica horas sem faturar e o estoque não se move.
 
 ## O que o módulo faz
 
-- Adiciona o método `interpix` ao checkout, com o título padrão "Pagar com PIX - Banco Inter".
-- Cria a cobrança com `txid` idempotente: repetir a requisição não gera cobrança duplicada.
-- Gera o QR Code e o código copia-e-cola no ato da criação do pedido.
-- Exibe o QR Code na página de sucesso do checkout, na visualização do pedido e no painel.
-- Consulta o status por fila de mensagens, com consumidor próprio, e fatura o pedido automaticamente ao confirmar o pagamento.
-- Estorna pela nota de crédito, com identificador de devolução determinístico.
-- Guarda os certificados em diretório fora da raiz pública, com permissão restrita.
-- Respeita o escopo de loja: cada loja usa a sua própria configuração e os seus próprios certificados.
+- Cria a cobrança Pix no Banco Inter no momento em que o pedido é fechado.
+- Exibe o QR Code e o código copia e cola na página de sucesso e no detalhe do pedido.
+- Consulta a cobrança no banco a cada minuto, pelo cron do Magento.
+- Emite a nota e marca o pedido como pago quando o banco confirma o recebimento.
+- Cancela o pedido quando a cobrança expira sem pagamento.
 
-## Como o pagamento é confirmado
+## Como a confirmação acontece
 
-A confirmação é feita por fila, não por webhook. O cron do Magento apenas enfileira a verificação das cobranças pendentes, com controle de volume e deduplicação; quem consulta o banco é o consumidor da fila.
+A confirmação é por consulta periódica, não por aviso do banco:
 
-Requisito de operação: o consumidor `pixStatusConsumer` precisa estar rodando. Sem ele, nenhum pedido é faturado automaticamente, por mais que o PIX tenha sido pago.
+1. O cron `interpix_status_update` roda a cada minuto (`etc/crontab.xml:4`).
+2. `Cron/Cronjob.php:86` chama `PixStatusProcessor::processOrder()`.
+3. `Model/PixStatusProcessor.php:46` consulta a cobrança no banco (`:189`).
+4. Com o status concluído, a invoice é criada (`:205` prepare, `:206` register, `:223` pay) e o e-mail de fatura é enviado (`:231`).
 
-```
-bin/magento queue:consumers:start pixStatusConsumer
-```
+O módulo não recebe webhook. Também não depende de fila: os arquivos `etc/queue.xml`, `etc/queue_consumer.xml` e `etc/communication.xml` existem no pacote, mas não são usados pela conciliação — quem consulta o banco é o cron.
 
-Em produção, esse consumidor deve rodar como serviço supervisionado, com reinício automático.
+Se a tarefa agendada do Magento não estiver ativa no servidor, nada é confirmado sozinho: o pedido permanece em aberto até a consulta rodar. Este é o primeiro item a conferir quando um Pix pago não aparece como pago na loja.
 
-## Requisitos
+## Compatibilidade
 
-- Magento Open Source ou Adobe Commerce 2.4.x
-- PHP 7.4 ou superior, com a extensão OpenSSL habilitada
-- Credenciais de API do Banco Inter: Client ID e Client Secret
-- Chave PIX cadastrada na conta
-- Certificado e chave do banco, nos formatos CRT e KEY
-- Cron do Magento em execução
-- Consumidor de fila em execução
+| Item | Situação |
+| --- | --- |
+| Magento Open Source / Adobe Commerce 2.4.x | instalação de origem em 2.4.9 |
+| PHP | 7.4 ou superior, conforme `composer.json`; validado em 8.3.36 |
+| Banco Inter — API de Cobrança Pix | certificado e chave próprios da conta, cadastrados no admin |
+| Cron do Magento | obrigatório; sem ele não há conciliação |
+| Fila (RabbitMQ / `Magento_MessageQueue`) | não é usada pela conciliação; os módulos ainda constam da `sequence` por herança de versão anterior |
+| Hyvä | não verificado |
+| Multi-store | não verificado |
+| Pedido com mais de uma forma de pagamento | fora do escopo |
 
 ## Instalação
 
-O módulo é distribuído como pacote fechado, em ZIP, e inclui o SDK do banco na pasta `lib/web/inter-sdk-php`.
+Copie a pasta `app/code/HEX/InterPix` do pacote para a raiz do Magento e rode:
 
-1. Descompacte o conteúdo em `app/code/HEX/InterPix/`.
-2. Copie a pasta `lib/web/inter-sdk-php` para `lib/web/` na raiz da instalação, se ela ainda não existir.
-3. Execute, na raiz da instalação:
-
-```
+```bash
 php bin/magento module:enable HEX_InterPix
 php bin/magento setup:upgrade
 php bin/magento setup:di:compile
@@ -59,45 +54,72 @@ php bin/magento setup:static-content:deploy -f
 php bin/magento cache:flush
 ```
 
-4. Suba o consumidor da fila e configure a supervisão dele.
+Depois de instalar, conferir que a tarefa `interpix_status_update` aparece em `bin/magento cron:run` e que o cron do sistema executa `bin/magento cron:run` a cada minuto.
 
 ## Configuração
 
-Painel em Lojas → Configuração → Vendas → Métodos de pagamento → Banco Inter PIX - HEX Ecommerce.
+Lojas → Configuração → Vendas → Métodos de pagamento → **Banco Inter PIX - HEX Ecommerce**.
 
-| Campo | O que é |
+| Campo | O que preencher |
 | --- | --- |
-| Enabled | Liga ou desliga o método; avisa no painel se o consumidor da fila não estiver ativo |
-| Title | Nome exibido ao cliente no checkout |
-| Client ID | Identificador da aplicação no Banco Inter |
-| Client Secret | Segredo da aplicação no Banco Inter |
-| Chave PIX | Chave PIX que recebe os pagamentos |
-| Arquivo KEY | Chave privada do certificado, em formato PEM |
-| Arquivo CRT | Certificado público, em formato PEM |
-| Identificação da loja | Texto que aparece na cobrança |
-| Deadline for payment | Validade da cobrança PIX |
-| Debug logs | Grava requisições e respostas no log do módulo |
-| Specific Country | Restringe o método aos países selecionados |
-| Sort Order | Posição do método entre os demais |
+| Enabled | Sim para ativar o método no checkout |
+| Title | Nome que o cliente vê no checkout |
+| client_id | Client ID da aplicação criada no portal do Banco Inter |
+| client_secret | Client Secret da mesma aplicação |
+| Chave PIX | Chave cadastrada na conta que vai receber |
+| Arquivo KEY | Chave privada do certificado, enviada pelo admin |
+| Arquivo CRT | Certificado público correspondente |
+| Identificação da loja | Texto que aparece na fatura do cliente, até 200 caracteres |
+| Deadline for payment | Prazo de vencimento da cobrança |
+| Debug logs | Deixe em "No" em produção |
+| Payment from Applicable Countries | Restrição por país |
+| Sort Order | Ordem do método no checkout |
 
-Os certificados são gravados em `var/secure/interpix`, com permissão 0600, fora da raiz pública.
+O certificado e a chave são gravados fora da pasta pública, em `var/secure/interpix`. Os campos `client_id` e `client_secret` são gravados em campo de texto comum no admin — quem tem acesso ao painel consegue lê-los.
+
+## Erros e mensagens
+
+Log em `var/log/interpix.log`.
+
+| Mensagem | Significado | O que fazer |
+| --- | --- | --- |
+| `Não foi possível gerar o PIX no momento. Tente novamente.` | Falha ao criar a cobrança no banco | Conferir credenciais e certificado; ver o detalhe no log |
+| `Verifique o CPF/CNPJ do cadastro para gerar o PIX.` | O cadastro do cliente não tem documento válido | Corrigir o cadastro ou exigir o campo no checkout |
+| `Interpix: não foi possível identificar o txid para registrar a transação.` | A cobrança foi criada sem identificador | Repetir o pedido; se persistir, ver o retorno do banco no log |
+| `Falha ao Criar Cobranca imediata (txid):` | O banco recusou a criação | Conferir chave Pix, certificado e permissões da aplicação |
+| `Falha ao Consultar Cobranca imediata:` | A consulta periódica falhou | Conferir conectividade com o banco e validade do certificado |
+| `Cron:: erro ao processar pedido Pix` | Exceção durante a conciliação de um pedido | Ver o pedido citado na linha seguinte do log |
+| `Interpix: estorno offline não permitido. Use Credit Memo com Refund Online.` | Tentativa de estorno sem envio ao banco | Refazer o credit memo com "Refund Online" |
+| `Não foi possível estornar via Interpix (txid/e2eid ausentes).` | O pedido não tem os identificadores da transação | Estornar pelo portal do banco |
 
 ## Estorno
 
-O estorno é feito pela nota de crédito do pedido. O módulo envia a devolução ao banco com identificador determinístico, o que impede devolução duplicada em caso de reenvio. Devolução parcial é suportada até o valor total pago.
+O estorno é feito pelo credit memo com reembolso online: o módulo envia a devolução ao banco e registra o identificador da devolução na transação (`Model/Payment/Pix.php:80`). Estorno offline é bloqueado de propósito. Não existe rotina manual de cancelamento de cobrança no admin.
 
-## Solução de problemas
+## Perguntas frequentes
 
-| Sintoma | Causa provável | Correção |
-| --- | --- | --- |
-| QR Code não é gerado no checkout | Credenciais ou certificado inválidos | Conferir Client ID, Client Secret, CRT e KEY |
-| Pedido não fatura depois do pagamento | Consumidor da fila parado | Subir `pixStatusConsumer` e conferir a supervisão |
-| Fila crescendo sem processar | Consumidor não configurado como serviço | Reiniciar o consumidor e verificar o log |
-| Erro de certificado na chamada ao banco | Arquivo em formato errado ou sem permissão | Reenviar os arquivos e conferir a permissão em `var/secure/interpix` |
-| Cobrança duplicada | Uso de instalação antiga, sem `txid` idempotente | Atualizar para a versão 1.2.x |
+**O Pix foi pago e o pedido continua em "aguardando pagamento". O que conferir?**
+Primeiro se o cron do Magento está rodando; depois o log em `var/log/interpix.log` e o campo `txid` na transação do pedido.
 
-## Licença e suporte
+**Preciso de RabbitMQ ou de um consumer rodando?**
+Não. A conciliação é feita pela tarefa `interpix_status_update`. Os arquivos de fila que acompanham o pacote não são usados por ela.
 
-Módulo proprietário, distribuído sob licença comercial. O código não é público e não pode ser redistribuído. Suporte e atualizações por 12 meses a contar da compra, salvo condição diversa em contrato.
+**A cobrança venceu e o cliente pagou depois. E agora?**
+O pedido é cancelado no vencimento. O recebimento fora do prazo precisa ser tratado pelo portal do banco e o pedido refeito.
 
-Contato: contato@hexcommerce.com.br
+**Funciona com mais de uma loja no mesmo Magento?**
+Não verificado nesta versão.
+
+**O certificado expira?**
+Sim. A renovação é feita no portal do Banco Inter e o novo par KEY/CRT é enviado no admin.
+
+## Licença, suporte e onde comprar
+
+Licença proprietária, por loja, com 12 meses de suporte e atualizações a partir da data de compra. O código não pode ser redistribuído nem revendido. Aquisição e suporte: contato@hexcommerce.com.br.
+
+## Arquivos deste repositório
+
+- `README.md` — esta documentação
+- `CHANGELOG.md` — histórico de versões
+- `SECURITY.md` — canal para relatar falha de segurança
+- `LICENSE.txt` — termos de licença
